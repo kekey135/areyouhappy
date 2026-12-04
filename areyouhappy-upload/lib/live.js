@@ -1,11 +1,16 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { questions } from '../public/questions.js';
+import { questions, surveyQuestions } from '../public/questions.js';
 
-const phases = ['ready', ...Object.keys(questions)];
-const votable = ['happy', 'factors', 'ideas', 'priority'];
+const phases = ['survey', 'discussion', 'priority'];
+const votable = ['survey', 'happy', 'factors', 'ideas', 'priority'];
 const json = (data, status = 200) => Response.json(data, {status, headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
-export const initial = () => ({ epoch:randomUUID(), phase:'ready', status:'closed', title:'', themes:[], highlight:'', answers:{} });
+export const initial = () => ({ epoch:randomUUID(), phase:'survey', status:'open', title:'', themes:[], highlight:'', answers:{} });
+
+function activeState(state) {
+  const opening = state.phase === 'ready' || surveyQuestions.includes(state.phase);
+  return opening ? { ...state, phase:'survey', status:'open' } : state;
+}
 
 function configuredKey() {
   const key = process.env.MODERATOR_KEY;
@@ -28,7 +33,8 @@ function cloudStorage() {
   async function remote(path, options = {}) {
     const response = await fetch(url + path, {...options, headers:{...headers,...options.headers}, signal:AbortSignal.timeout(7000)});
     if (!response.ok) throw fail('Penyimpanan sedang tidak tersedia.', 503);
-    return response.status === 204 ? null : response.json();
+    const result = await response.text();
+    return result ? JSON.parse(result) : null;
   }
   return {
     async read() {
@@ -52,12 +58,23 @@ function clean(value, limit) {
   if (typeof value !== 'string') throw fail('Isian tidak valid.');
   return value.trim().replace(/\s+/g, ' ').slice(0, limit);
 }
+function distribution(options, answers) {
+  return options.map((_, i) => answers.filter(answer => answer === i).length);
+}
 function view(state, admin) {
   const {epoch,phase,status,highlight} = state;
   const answers = Object.values(state.answers[phase] ?? {});
   const options = currentOptions(state);
-  const counts = status === 'revealed' && options.length ? options.map((_, i) => answers.filter(a => a === i).length) : null;
+  const counts = status === 'revealed' && options.length ? distribution(options, answers) : null;
   const data = {epoch,phase,status,highlight:phase === 'discussion' ? highlight : '',options,count:answers.length,counts};
+  if (phase === 'survey' && status === 'revealed') {
+    data.summary = Object.fromEntries(surveyQuestions.map(name => {
+      const values = Object.values(state.answers[name] ?? {});
+      const choices = questions[name].options;
+      return [name, {total:values.length, counts:choices ? distribution(choices, values) : null}];
+    }));
+    data.highlight = highlight;
+  }
   if (admin) {
     data.themes = state.themes;
     data.ideas = Object.values(state.answers.ideas ?? {});
@@ -75,7 +92,7 @@ function moderate(state, body) {
     return {...state,status:'open'};
   } else if (action === 'close' && state.status === 'open') {
     return {...state,status:'closed'};
-  } else if (action === 'reveal' && ['happy','factors','priority'].includes(state.phase) && state.status === 'closed') {
+  } else if (action === 'reveal' && ['survey','happy','factors','priority'].includes(state.phase) && state.status === 'closed') {
     return {...state,status:'revealed'};
   } else if (action === 'highlight') {
     return {...state,highlight:clean(body.text, 420)};
@@ -100,6 +117,19 @@ function vote(state, body) {
   const id = createHash('sha256').update(state.epoch + ':' + body.id).digest('hex');
   const answers = state.answers[state.phase] ?? {};
   if (Object.hasOwn(answers,id)) return state;
+  if (state.phase === 'survey') {
+    const response = body.value;
+    if (!response || typeof response !== 'object' || Array.isArray(response)) throw fail('Isi ketiga pertanyaan terlebih dahulu.');
+    const entries = surveyQuestions.map(name => {
+      const choices = questions[name].options;
+      const value = choices ? response[name] : clean(response[name] ?? '', 280);
+      if (choices ? !Number.isInteger(value) || value < 0 || value >= choices.length : !value) {
+        throw fail('Isi ketiga pertanyaan terlebih dahulu.');
+      }
+      return [name, {...state.answers[name], [id]:value}];
+    });
+    return {...state, answers:{...state.answers, ...Object.fromEntries(entries), survey:{...answers, [id]:true}}};
+  }
   const options = currentOptions(state);
   const value = state.phase === 'ideas' ? clean(body.value, 280) : body.value;
   if (state.phase === 'ideas' ? !value : !Number.isInteger(value) || value < 0 || value >= options.length) throw fail('Isi jawaban terlebih dahulu.');
@@ -113,14 +143,15 @@ export async function handle(request, storage) {
     const admin = new URL(request.url).searchParams.get('mode') === 'moderator';
     if (admin && !authorized(request)) return json({error:'Kunci moderator salah.'},401);
     const db = storage ?? cloudStorage();
-    if (method === 'GET') return json(view((await db.read()).state,admin));
+    if (method === 'GET') return json(view(activeState((await db.read()).state),admin));
     const raw = await request.text();
     if (raw.length > 4096) throw fail('Isian terlalu panjang.',413);
     let body;
     try { body = JSON.parse(raw); } catch { throw fail('Isian tidak valid.'); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw fail('Isian tidak valid.');
     for (let attempt = 0; attempt < 18; attempt++) {
-      const {revision,state} = await db.read();
+      const {revision,state:stored} = await db.read();
+      const state = activeState(stored);
       const next = admin ? moderate(state,body) : vote(state,body);
       if (next === state || await db.write(revision,next)) return json(view(next,admin));
       await new Promise(resolve => setTimeout(resolve, attempt * 12 + Math.random() * 18));

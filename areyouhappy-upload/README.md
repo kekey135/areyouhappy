@@ -14,11 +14,10 @@ Gunakan alamat 127.0.0.1 untuk mengakses moderator langsung dari laptop. Data lo
 
 ## Urutan saat acara
 
-1. Pilih **Suasana kerja**. Klik **Buka polling**, lalu **Tutup polling** dan **Tampilkan hasil** setelah pengisian selesai.
-2. Ulangi untuk **Faktor utama**.
-3. Buka **Usulan peserta**. Teks yang masuk bisa dibaca di panel moderator. Tutup pengisian setelah waktunya selesai.
-4. Masukkan ringkasan usulan pada **Bahan sharing session** dan pilih **Sharing session**. Bahas bersama Kepala Pusbikes.
-5. Simpan dua sampai lima pilihan pada **Pilihan voting prioritas**. Pilih **Voting prioritas**, buka polling, tutup, lalu tampilkan hasil.
+1. Polling pembuka otomatis terbuka. Peserta menjawab **Suasana kerja**, **Faktor utama**, dan **Usulan peserta** di satu formulir dan mengirimnya sekali.
+2. Klik **Tutup polling** lalu **Tampilkan hasil**. Layar menampilkan distribusi jawaban, persentase, dan jumlah usulan. Usulan mentah hanya muncul di panel moderator.
+3. Masukkan ringkasan usulan pada **Bahan sharing session** dan pilih **Sharing session**. Bahas bersama Kepala Pusbikes.
+4. Simpan dua sampai lima pilihan pada **Pilihan voting prioritas**. Pilih **Voting prioritas**, buka polling, tutup, lalu tampilkan hasil.
 
 Setiap browser bisa memberi satu jawaban per pertanyaan. Aplikasi tidak meminta nama atau akun peserta. Usulan mentah hanya tampil di panel moderator. Tombol reset menghapus respons, ringkasan, dan opsi prioritas untuk memulai sesi baru.
 

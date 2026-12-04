@@ -1,4 +1,4 @@
-import { questions } from './questions.js';
+import { questions, surveyQuestions } from './questions.js';
 import { qrSvg } from './qr.js';
 
 const main = document.getElementById('main');
@@ -6,7 +6,9 @@ const connection = document.getElementById('connection');
 const toast = document.getElementById('toast');
 const modes = {peserta:'Peserta',layar:'Layar utama',moderator:'Moderator'};
 const getLink = mode => './?view=' + mode;
-const mode = new URL(location.href).searchParams.get('view');
+const requestedMode = new URL(location.href).searchParams.get('view');
+const mode = requestedMode ?? 'peserta';
+document.body.dataset.view = mode;
 const format = new Intl.NumberFormat('id-ID',{maximumFractionDigits:1});
 const escape = value => String(value ?? '').replace(/[&<>"']/g,ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
 const statusLabels = {open:'Poll dibuka',closed:'Poll ditutup',revealed:'Hasil ditampilkan'};
@@ -47,28 +49,71 @@ function home() {
 function login() {
   return '<section class="card login"><p class="kicker">Moderator</p><h1>Masuk ke panel</h1><form id="login"><label for="access">Kunci moderator</label><input id="access" name="key" type="password" required autocomplete="current-password"><button class="primary">Masuk</button><p class="form-error" role="alert"></p></form></section>';
 }
+function radioChoices(options, name) {
+  return options.map((option, i) => '<label class="choice"><input type="radio" name="' + name + '" value="' + i + '" required><span>' + escape(option) + '</span></label>').join('');
+}
+function surveyFields() {
+  return surveyQuestions.map(name => {
+    const { title, prompt, options } = questions[name];
+    const field = options ? radioChoices(options, name) :
+      '<label class="sr-only" for="ideas-text">Usulan Anda</label><textarea id="ideas-text" name="ideas" required maxlength="280" placeholder="Tulis satu perubahan yang Anda usulkan."></textarea>';
+    return '<fieldset class="survey-question"><legend>' + (name === 'happy' ? prompt : title) +
+      '</legend>' + (name === 'happy' ? '' : '<p class="muted">' + prompt + '</p>') + '<div class="survey-options">' + field + '</div></fieldset>';
+  }).join('');
+}
 function participant(state) {
   const question = questions[state.phase];
   let content = '<p class="kicker">Peserta</p><h1>Pusbikes Now &amp; Future</h1><p class="muted">Tunggu moderator membuka polling. Pertanyaan akan tampil otomatis di sini.</p>';
   if (question) {
     content = '<p class="kicker">' + question.label + '</p><h1>' + question.title + '</h1><p class="muted">' + question.prompt + '</p>';
     if (state.phase === 'discussion') content += '<p class="tag">Sharing session berlangsung</p>';
-    else if (localStorage.getItem(receipt(state))) content += '<p class="tag live">Jawaban terkirim</p><p>Tunggu pertanyaan berikutnya.</p>';
+    else if (localStorage.getItem(receipt(state))) content += '<p class="tag live">Jawaban terkirim</p><p>Terima kasih sudah mengisi polling.</p>';
     else if (state.status !== 'open') content += '<p class="tag">' + statusLabels[state.status] + '</p><p>Tunggu arahan moderator.</p>';
     else {
-      const fields = state.phase === 'ideas'
+      const fields = state.phase === 'survey' ? surveyFields() : state.phase === 'ideas'
         ? '<label for="idea">Usulan Anda</label><textarea id="idea" name="idea" required maxlength="280" placeholder="Tulis satu perubahan yang Anda usulkan…"></textarea>'
-        : state.options.map((option,i) => '<label class="choice"><input type="radio" name="choice" value="' + i + '" required><span>' + escape(option) + '</span></label>').join('');
-      content += '<form id="vote">' + fields + '<button class="primary">Kirim jawaban</button><p class="form-error" role="alert"></p></form><p class="muted">Jawaban dikirim tanpa nama.</p>';
+        : radioChoices(state.options, 'choice');
+      content += '<form id="vote">' + fields + '<button class="primary">Kirim jawaban</button><p class="form-error" role="alert"></p></form>';
     }
   }
   return '<section class="participant card">' + content + '</section>';
+}
+function chart(options, counts, total, mood = false) {
+  return '<div class="chart' + (mood ? ' mood-chart' : '') + '">' + options.map((option, i) => {
+    const percent = total ? counts[i] * 100 / total : 0;
+    return '<div class="bar"><div class="barlabel"><span>' + escape(option) + '</span><strong>' +
+      format.format(percent) + '% <small>(' + counts[i] + ')</small></strong></div><div class="track" aria-hidden="true"><div class="fill" style="width:' + percent + '%"></div></div></div>';
+  }).join('') + '</div>';
+}
+function surveyResults(state) {
+  const { happy, factors, ideas } = state.summary;
+  const favorable = happy.counts.slice(3).reduce((sum, value) => sum + value, 0);
+  const favorPercent = happy.total ? format.format(favorable * 100 / happy.total) + '%' : '—';
+  return '<section class="results-board" aria-label="Hasil polling pembuka">' +
+    '<header class="results-banner"><div><p class="kicker">Hasil polling pembuka</p><h1>Are You Happy Now?</h1></div>' +
+    '<div class="results-total"><strong>' + format.format(state.count) + '</strong><span>respons lengkap</span></div></header>' +
+    '<div class="results-grid">' +
+    '<section class="result-card mood-card"><div class="result-heading"><div><h2>Suasana kerja</h2><p>' + format.format(happy.total) + ' jawaban</p></div><div class="result-highlight"><strong>' + favorPercent + '</strong><span>Bahagia atau sangat bahagia</span></div></div>' +
+    chart(questions.happy.options, happy.counts, happy.total, true) + '</section>' +
+    '<section class="result-card"><div class="result-heading"><div><h2>Faktor utama</h2><p>' + format.format(factors.total) + ' jawaban</p></div></div>' +
+    chart(questions.factors.options, factors.counts, factors.total) + '</section></div>' +
+    '<section class="ideas-band"><div><p class="kicker">Pusbikes ke depan</p><h2>' + format.format(ideas.total) + ' usulan masuk</h2></div>' +
+    '<p>' + (state.highlight ? escape(state.highlight) : 'Ringkasan usulan akan ditampilkan saat moderator menambahkannya.') + '</p></section></section>';
 }
 function stage(state) {
   const question = questions[state.phase];
   const shareUrl = new URL(publicBase);
   shareUrl.searchParams.set('view','peserta');
   const link = shareUrl.href;
+  const badge = state.phase === 'ready' ? 'Menunggu sesi' : state.phase === 'discussion' ? 'Sharing session' : statusLabels[state.status];
+  const toolbar = '<div class="stage-top"><p class="tag ' + (state.status === 'open' ? 'live' : '') + '">' + badge + '</p><button type="button" data-full>Layar penuh</button></div>';
+  if (state.summary) return toolbar + surveyResults(state);
+  if (state.phase === 'survey') {
+    return toolbar + '<div class="stage-grid grid stage-opening"><section class="hero stage-panel"><p class="kicker">Pusbikes Now &amp; Future</p><h1>Are You<br>Happy Now?</h1><p>' +
+      (state.status === 'open' ? 'Scan QR dan jawab tiga pertanyaan dalam sekali kirim.' : 'Polling ditutup. Hasil akan segera ditampilkan.') +
+      '</p><p class="stage-count"><strong id="stage-count">' + state.count + '</strong> respons lengkap</p></section>' +
+      '<aside class="card join"><h2>Ikut dari HP</h2>' + qrSvg(link) + '<a href="' + escape(link) + '">' + escape(shareUrl.host) + '</a></aside></div>';
+  }
   let panel = '<section class="hero stage-panel"><h1>Pusbikes<br>Now &amp; Future</h1><p>Scan QR untuk ikut polling dan sharing session.</p></section>';
   if (question) {
     let details = '<p class="prompt muted">' + question.prompt + '</p>';
@@ -83,8 +128,7 @@ function stage(state) {
     if (state.phase !== 'discussion') details += '<p class="stage-count"><strong id="stage-count">' + state.count + '</strong> respons</p>';
     panel = '<section class="card stage-panel' + (state.counts ? ' results' : '') + '"><p class="kicker">' + question.label + '</p><h1>' + question.title + '</h1>' + details + '</section>';
   }
-  const badge = state.phase === 'ready' ? 'Menunggu sesi' : state.phase === 'discussion' ? 'Sharing session' : statusLabels[state.status];
-  return '<div class="stage-top"><p class="tag ' + (state.status === 'open' ? 'live' : '') + '">' + badge + '</p><button type="button" data-full>Layar penuh</button></div><div class="grid stage-grid">' + panel + '<aside class="card join"><h2>Ikut dari HP</h2>' + qrSvg(link) + '<a href="' + escape(link) + '">' + escape(link.replace(/^https?:\/\//,'')) + '</a></aside></div>';
+  return toolbar + '<div class="grid stage-grid">' + panel + '<aside class="card join"><h2>Ikut dari HP</h2>' + qrSvg(link) + '<a href="' + escape(link) + '">' + escape(link.replace(/^https?:\/\//,'')) + '</a></aside></div>';
 }
 function action(label,name,enabled = true,primary = false) {
   return '<button class="' + (primary ? 'primary' : '') + '" data-action="' + name + '"' + (enabled ? '' : ' disabled') + '>' + label + '</button>';
@@ -93,21 +137,21 @@ function moderator(state) {
   const question = questions[state.phase];
   const canVote = question && state.phase !== 'discussion';
   const canReveal = canVote && state.phase !== 'ideas';
-  const phaseButtons = [['ready','Pembuka'],...Object.entries(questions).map(([id,q]) => [id,q.label])];
+  const phaseButtons = ['survey','discussion','priority'].map(id => [id,questions[id].label]);
   return '<section class="control"><div class="row between"><h1>Panel moderator</h1><a class="button" href="' + getLink('layar') + '" target="_blank" rel="noopener">Buka layar utama</a></div><div class="grid control-grid"><aside class="card"><h2>Urutan sesi</h2><div class="phase-list">' +
     phaseButtons.map(([id,label]) => '<button class="' + (state.phase === id ? 'selected' : '') + '" data-phase="' + id + '"' + (state.phase === id ? ' aria-current="step"' : '') + '>' + label + '</button>').join('') +
     '</div></aside><div class="control-right"><section class="card"><div class="row between"><h2>' + (question?.title ?? 'Pusbikes Now &amp; Future') + '</h2><span class="tag' + (state.status === 'open' ? ' live' : '') + '">' +
     (canVote ? statusLabels[state.status] : question?.label ?? 'Pembuka') + '</span></div>' +
     (canVote ? '<p><strong id="moderator-count">' + state.count + '</strong> respons masuk</p><div class="row">' + action('Buka polling','open',state.status !== 'open',true) + action('Tutup polling','close',state.status === 'open') + (canReveal ? action('Tampilkan hasil','reveal',state.status === 'closed') : '') + '</div>' : '') +
     '</section><section class="card"><h2>Usulan masuk <span class="tag" id="idea-count">' + state.ideas.length + '</span></h2><ol id="ideas" class="ideas-list"></ol><p id="no-ideas" class="muted">Belum ada usulan.</p></section>' +
-    '<section class="card"><h2>Bahan sharing session</h2><form id="highlight"><label for="highlight-text">Ringkasan untuk ditampilkan di layar utama saat Sharing session</label><textarea id="highlight-text" name="text" maxlength="420">' + escape(state.highlight) + '</textarea><button>Simpan ringkasan</button></form></section>' +
+    '<section class="card"><h2>Bahan sharing session</h2><form id="highlight"><label for="highlight-text">Ringkasan usulan untuk layar hasil dan sharing session</label><textarea id="highlight-text" name="text" maxlength="420">' + escape(state.highlight) + '</textarea><button>Simpan ringkasan</button></form></section>' +
     '<section class="card"><h2>Pilihan voting prioritas</h2><form id="themes"><label for="theme-text">Tulis dua sampai lima pilihan, satu pilihan per baris</label><textarea id="theme-text" name="themes">' + escape(state.themes.join('\n')) + '</textarea><button>Simpan pilihan</button></form></section>' +
     '<section class="card"><div class="row between"><strong>Persiapan acara</strong><button class="danger" data-action="reset">Reset respons dan sesi</button></div></section></div></div></section>';
 }
 
 function render(state, force = false) {
   current = state;
-  const signature = state && JSON.stringify([state.epoch,state.phase,state.status,state.options,state.highlight,state.counts,mode === 'peserta' && localStorage.getItem(receipt(state))]);
+  const signature = state && JSON.stringify([state.epoch,state.phase,state.status,state.options,state.highlight,state.counts,state.summary,mode === 'peserta' && localStorage.getItem(receipt(state))]);
   if (force || signature !== viewSignature) {
     viewSignature = signature;
     const drafts = new Map([...main.querySelectorAll('#highlight textarea,#themes textarea')].map(field => [field.id,field.value === field.defaultValue ? null : field.value]));
@@ -171,7 +215,9 @@ main.addEventListener('submit',async event => {
       render(state,true);
     } else if (form.id === 'vote') {
       const{epoch,phase} = current;
-      const value = phase === 'ideas' ? input.get('idea') : Number(input.get('choice'));
+      const value = phase === 'survey'
+        ? { happy:Number(input.get('happy')), factors:Number(input.get('factors')), ideas:input.get('ideas') }
+        : phase === 'ideas' ? input.get('idea') : Number(input.get('choice'));
       const next = await api({epoch,phase,id:participantId(),value});
       localStorage.setItem(receipt(current),'1');
       render(next);
@@ -208,7 +254,7 @@ main.addEventListener('click',async event => {
   finally { busy = false; }
 });
 
-if (mode !== 'peserta') document.getElementById('nav').innerHTML = Object.entries(modes).map(([id,label]) => '<a href="' + getLink(id) + '"' + (id === mode ? ' aria-current="page"' : '') + '>' + label + '</a>').join('');
+if (mode !== 'peserta' || !requestedMode) document.getElementById('nav').innerHTML = Object.entries(modes).map(([id,label]) => '<a href="' + getLink(id) + '"' + (id === mode ? ' aria-current="page"' : '') + '>' + label + '</a>').join('');
 if (['localhost','127.0.0.1','[::1]'].includes(location.hostname) && ['layar','moderator'].includes(mode)) {
   try {
     const response = await fetch('./api/local',{headers:{...(mode === 'moderator' ? {'x-pusbikes-local':'1'} : {})}});
