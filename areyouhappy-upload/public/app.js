@@ -53,13 +53,33 @@ function radioChoices(options, name) {
   return options.map((option, i) => '<label class="choice"><input type="radio" name="' + name + '" value="' + i + '" required><span>' + escape(option) + '</span></label>').join('');
 }
 function surveyFields() {
-  return surveyQuestions.map(name => {
+  const fields = surveyQuestions.map((name, index) => {
     const { title, prompt, options } = questions[name];
     const field = options ? radioChoices(options, name) :
       '<label class="sr-only" for="ideas-text">Usulan Anda</label><textarea id="ideas-text" name="ideas" required maxlength="280" placeholder="Tulis satu perubahan yang Anda usulkan."></textarea>';
-    return '<fieldset class="survey-question"><legend>' + (name === 'happy' ? prompt : title) +
+    return '<fieldset class="survey-question" data-survey-step' + (index ? ' hidden' : '') +
+      '><legend tabindex="-1">' + (name === 'happy' ? prompt : title) +
       '</legend>' + (name === 'happy' ? '' : '<p class="muted">' + prompt + '</p>') + '<div class="survey-options">' + field + '</div></fieldset>';
   }).join('');
+  return '<p class="tag" data-survey-progress aria-live="polite">Pertanyaan 1 dari ' + surveyQuestions.length + '</p>' +
+    fields + '<div class="row between"><button type="button" data-survey-back hidden>Kembali</button>' +
+    '<button type="button" class="primary" data-survey-next>Lanjut</button>' +
+    '<button type="submit" class="primary" hidden>Kirim jawaban</button></div>';
+}
+function moveSurvey(form, direction) {
+  const steps = [...form.querySelectorAll('[data-survey-step]')];
+  const index = steps.findIndex(step => !step.hidden);
+  const target = steps[index + direction];
+  if (!target) return;
+  if (direction > 0 && [...steps[index].elements].some(field => !field.reportValidity())) return;
+  steps[index].hidden = true;
+  target.hidden = false;
+  form.querySelector('[data-survey-progress]').textContent = 'Pertanyaan ' + (index + direction + 1) + ' dari ' + steps.length;
+  form.querySelector('[data-survey-back]').hidden = target === steps[0];
+  const last = target === steps.at(-1);
+  form.querySelector('[data-survey-next]').hidden = last;
+  form.querySelector('[type="submit"]').hidden = !last;
+  target.querySelector('legend').focus();
 }
 function participant(state) {
   const question = questions[state.phase];
@@ -73,7 +93,9 @@ function participant(state) {
       const fields = state.phase === 'survey' ? surveyFields() : state.phase === 'ideas'
         ? '<label for="idea">Usulan Anda</label><textarea id="idea" name="idea" required maxlength="280" placeholder="Tulis satu perubahan yang Anda usulkan…"></textarea>'
         : radioChoices(state.options, 'choice');
-      content += '<form id="vote">' + fields + '<button class="primary">Kirim jawaban</button><p class="form-error" role="alert"></p></form>';
+      const wizard = state.phase === 'survey';
+      content += '<form id="vote"' + (wizard ? ' novalidate' : '') + '>' + fields +
+        (wizard ? '' : '<button type="submit" class="primary">Kirim jawaban</button>') + '<p class="form-error" role="alert"></p></form>';
     }
   }
   return '<section class="participant card">' + content + '</section>';
@@ -198,8 +220,12 @@ async function refresh() {
 main.addEventListener('submit',async event => {
   event.preventDefault();
   const form = event.target;
-  const button = form.querySelector('button');
+  const button = form.querySelector('button[type="submit"],button:not([type])');
   if (!button || button.disabled) return;
+  if (form.id === 'vote' && current.phase === 'survey') {
+    if (button.hidden) { moveSurvey(form, 1); return; }
+    if (!form.reportValidity()) return;
+  }
   if (busy) { message('Sedang menyinkronkan sesi. Coba lagi sebentar.'); return; }
   const input = new FormData(form);
   const errorBox = form.querySelector('.form-error');
@@ -235,6 +261,10 @@ main.addEventListener('submit',async event => {
 main.addEventListener('click',async event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.hasAttribute('data-survey-next') || button.hasAttribute('data-survey-back')) {
+    moveSurvey(button.form, button.hasAttribute('data-survey-next') ? 1 : -1);
+    return;
+  }
   if (button.hasAttribute('data-full')) {
     try { if (document.fullscreenElement) await document.exitFullscreen(); else await document.documentElement.requestFullscreen(); }
     catch { message('Gunakan mode layar penuh dari browser.'); }
